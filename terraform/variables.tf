@@ -1,4 +1,4 @@
-# This is the Terraform configuration file for defining input variables used across the project. It includes variables for AWS region, project details, VPC and subnet configuration, EC2 instance settings, allowed ingress CIDR, SSH access, budget settings, scheduling, and Qualys integration.
+# This file defines inputs for the AWS lab, networking, EC2, budget, and schedule.
 variable "aws_region" {
   description = "AWS region"
   type        = string
@@ -36,25 +36,37 @@ variable "public_subnet_cidr" {
 }
 
 variable "instance_type" {
-  description = "EC2 instance type (requested t2.micro)"
+  description = "EC2 instance type for the single-node Kubernetes lab"
   type        = string
-  default     = "t2.micro"
+  default     = "t3.medium"
+}
+
+variable "k3s_version" {
+  description = "Pinned K3s release installed on the lab instance"
+  type        = string
+  default     = "v1.35.11+k3s1"
+}
+
+variable "dvwa_image" {
+  description = "Container image used for the intentionally vulnerable DVWA lab"
+  type        = string
+  default     = "vulnerables/web-dvwa:latest"
 }
 
 variable "key_name" {
-  description = "Optional EC2 key pair name"
+  description = "Legacy input; SSH key pairs are not used by the SSM-managed lab"
   type        = string
   default     = null
 }
 
 variable "allowed_ingress_cidr" {
-  description = "Allowed ingress CIDR for HTTP/HTTPS to target"
+  description = "Legacy input; the lab security group has no inbound rules"
   type        = string
   default     = "108.239.113.218/32"
 }
 
 variable "enable_ssh" {
-  description = "Enable SSH 22 ingress to the target and scanner from the named IPs in security_groups.tf"
+  description = "Legacy input; SSH is disabled and instance access uses SSM"
   type        = bool
   default     = false
 }
@@ -62,47 +74,24 @@ variable "enable_ssh" {
 variable "budget_limit_usd" {
   description = "Monthly AWS budget in USD"
   type        = string
-  default     = "25"
+  default     = "15"
 }
 
 variable "notification_email" {
   description = "Email for budget alerts"
   type        = string
+  sensitive   = true
 }
 
 variable "start_cron_utc" {
-  description = "Start schedule (UTC) for both instances"
+  description = "Start schedule (UTC) for the lab instance"
   type        = string
   default     = "cron(0 12 ? * MON-FRI *)"
 }
 
 variable "stop_cron_utc" {
-  description = "Stop schedule (UTC) for both instances"
+  description = "Stop schedule (UTC) for the lab instance"
   type        = string
-  default     = "cron(0 1 ? * MON-FRI *)"
+  default     = "cron(0 18 ? * MON-FRI *)"
 }
 
-variable "enable_qualys_cspm" {
-  description = "Enable Qualys CSPM connector integration"
-  type        = bool
-  default     = false
-}
-
-variable "qualys_account_id" {
-  description = "Qualys AWS Account ID for assume role (from Qualys console)"
-  type        = string
-  default     = ""
-}
-
-variable "qualys_external_id" {
-  description = "Qualys External ID for enhanced security (from Qualys connector setup)"
-  type        = string
-  default     = ""
-  sensitive   = true
-}
-
-variable "enable_qualys_iac_posture" {
-  description = "Enable Qualys IaC Posture scanning for Terraform and CloudFormation"
-  type        = bool
-  default     = false
-}

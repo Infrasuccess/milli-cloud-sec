@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: terraform-devsec-destroy
+  group: terraform-devsec-infrastructure
   cancel-in-progress: false
 
 env:
@@ -35,11 +35,15 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Preflight secret check
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          BUDGET_EMAIL: ${{ secrets.BUDGET_EMAIL }}
         run: |
           set -euo pipefail
-          test -n "${{ secrets.AWS_ACCESS_KEY_ID }}" || (echo "Missing AWS_ACCESS_KEY_ID" && exit 1)
-          test -n "${{ secrets.AWS_SECRET_ACCESS_KEY }}" || (echo "Missing AWS_SECRET_ACCESS_KEY" && exit 1)
-          test -n "${{ secrets.BUDGET_EMAIL }}" || (echo "Missing BUDGET_EMAIL" && exit 1)
+          test -n "$AWS_ACCESS_KEY_ID" || (echo "Missing AWS_ACCESS_KEY_ID" && exit 1)
+          test -n "$AWS_SECRET_ACCESS_KEY" || (echo "Missing AWS_SECRET_ACCESS_KEY" && exit 1)
+          test -n "$BUDGET_EMAIL" || (echo "Missing BUDGET_EMAIL" && exit 1)
 
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
@@ -56,5 +60,13 @@ jobs:
       - name: Terraform Init
         run: terraform -chdir=${{ env.TF_WORKING_DIR }} init -reconfigure -input=false
 
+      - name: Terraform Destroy Plan
+        run: terraform -chdir=${{ env.TF_WORKING_DIR }} plan -destroy -input=false -out="$RUNNER_TEMP/tfdestroy" -var="notification_email=$BUDGET_EMAIL"
+        env:
+          BUDGET_EMAIL: ${{ secrets.BUDGET_EMAIL }}
+
+      - name: Terraform Destroy Plan Output
+        run: terraform -chdir=${{ env.TF_WORKING_DIR }} show -no-color "$RUNNER_TEMP/tfdestroy"
+
       - name: Terraform Destroy
-        run: terraform -chdir=${{ env.TF_WORKING_DIR }} destroy -input=false -auto-approve -var="notification_email=${{ secrets.BUDGET_EMAIL }}"
+        run: terraform -chdir=${{ env.TF_WORKING_DIR }} apply -input=false -auto-approve "$RUNNER_TEMP/tfdestroy"

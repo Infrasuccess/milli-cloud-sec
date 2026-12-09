@@ -1,101 +1,80 @@
-# milli-cloud-sec (devsec)
+# milli-cloud-sec
 
-Personal AWS DevSecOps lab using Terraform + GitHub Actions with SAST, DAST, and SCA.
+An AWS lab for learning cloud, container, Kubernetes, IAM, detection, and governance controls.
 
-## Goals
-- Simulate cloud security in a production style environment
-- Run a lightweight AWS lab with:
-  - 2 EC2 instances (`t2.micro`)
-  - RHEL 9 target host running DVWA in Docker
-  - RHEL 9 scanner/jump host
-- Integrate security controls in CI/CD
-- Keep monthly cost low with stop/start scheduling + budget alerts
+## Lab architecture
 
-## Security Tooling in CI/CD
-- SAST: Semgrep
-- IaC security: tfsec, Checkov
-- Filesystem and dependency scanning: Trivy
-- DAST: OWASP ZAP baseline scan (when `DAST_TARGET_URL` is set and reachable)
+- One Red Hat Enterprise Linux 9 EC2 instance runs single-node k3s.
+- Docker Engine is available for building images; k3s runs workloads with containerd.
+- DVWA runs in a Kubernetes namespace behind a `ClusterIP` service. It has no public ingress.
+- The instance has no inbound security-group rules. Use AWS Systems Manager Session Manager instead of SSH.
+- Kubernetes API audit logging and Kubernetes Secret encryption are enabled.
+- Multi-region CloudTrail management events are stored in an encrypted, private S3 bucket with 90-day expiration.
+- GuardDuty findings are sent to the configured notification email through EventBridge and SNS.
+- EventBridge starts the lab Monday–Friday at 12:00 UTC and stops it at 18:00 UTC on the same weekdays. This gives five 6-hour lab windows and does not leave the Friday session running over the weekend.
 
+This is a cost-conscious **single-node learning cluster**, not a highly available production design. The default instance is `t3.medium` (2 vCPU, 4 GiB) to leave room for k3s and the lab workload.
 
-## Terraform Layout
-- `main.tf`, `variables.tf`, `outputs.tf` hold shared provider, version, input, and output definitions
-- `backend.tf` configures the S3 remote state backend and DynamoDB locking
-- `data.tf` contains shared AWS data sources
-- `network.tf` defines the VPC, subnet, internet gateway, and routing
-- `security_groups.tf` defines target and scanner security groups, plus optional named SSH ingress rules for the target
-- `iam.tf` defines EC2 SSM access and EventBridge-to-SSM IAM permissions
-- `ec2.tf` defines the target and scanner EC2 instances
-- `elastic_ips.tf` defines Elastic IP resources for static infrastructure access
-- `qualys_cspm.tf` defines Qualys CSPM IAM role with read-only permissions for cloud security scanning and IaC Posture
-- `budget.tf` defines the monthly AWS budget and alert notifications
-- `scheduler.tf` defines the start/stop EventBridge schedules for both EC2 instances
-- `user_data_target.sh.tpl` installs Docker on RHEL and starts DVWA on the target host
-- `user_data_scanner.sh.tpl` installs scanner utilities and Docker on RHEL and writes the target URL for the scanner host
+## Access the lab
 
-## GitHub Secrets
-- AWS_ACCESS_KEY_ID
-- AWS_SECRET_ACCESS_KEY
-- BUDGET_EMAIL
-- DAST_TARGET_URL (optional)
-- QUALYS_USERNAME (for IaC pre-deployment scanning)
-- QUALYS_PASSWORD (for IaC pre-deployment scanning)
+1. Review `terraform plan` before applying. The migration reuses the existing scanner instance address as the k3s host, replaces it to run the new bootstrap, and removes the old standalone target instance.
+2. Apply from `milli-cloud-sec/terraform` with a valid `notification_email`.
+3. Confirm the SNS subscription email sent by AWS.
+4. Start an SSM shell:
 
-## GitHub Actions Workflows
-- `ci-security.yml`
-  - runs Terraform format and validate checks
-  - uploads tfsec, Checkov, Trivy, and Semgrep SARIF results to the GitHub Security dashboard
-  - runs Qualys IaC pre-deployment security scan
-  - requires GitHub code scanning to be enabled in the repository settings for SARIF uploads to appear in the Security dashboard
-  - uploads the ZAP baseline HTML report as the `zap-report` workflow artifact when `DAST_TARGET_URL` is set and reachable
-- `iac-security-scan.yml`
-  - Qualys IaC Security pre-deployment scanning
-  - runs on every PR and push to terraform/
-  - blocks merge if Critical or High severity issues found
-  - posts detailed results to PR comments
-- `terraform-apply.yml`
-  - configures AWS credentials
-  - checks the Terraform backend exists
-  - runs Terraform fmt, init, validate, plan, and apply
-  - displays terraform plan before applying
-  - requires manual approval before deployment
-- `terraform-destroy.yml`
-  - requires typing `DESTROY` on manual dispatch
-  - destroys the lab using the configured remote backend
+   ```bash
+   aws ssm start-session \
+     --target "$(terraform -chdir=terraform output -raw lab_instance_id)"
+   ```
 
-## Security Pipeline
+5. In that session, inspect the cluster and privately port-forward DVWA:
 
-**4-Stage Infrastructure Security:**
+   ```bash
+   sudo k3s kubectl get nodes
+   sudo k3s kubectl port-forward -n lab-vulnerable svc/dvwa 8080:80
+   ```
 
-1. **Local IDE Scanning** (Developer)
-   - Qualys VSCode extension scans `.tf` files in real-time
-   - Issues detected while typing
-   - Developer fixes locally before commit
-   
-2. **Pre-Deployment Validation** (GitHub PR)
-   - `ci-security.yml`: SAST/SCA/DAST validation (Semgrep, tfsec, Checkov, Trivy, ZAP)
-   - `iac-security-scan.yml`: Qualys IaC pre-deployment security checks
-   - Results posted to PR comments
-   - Merge blocked if Critical/High issues found
-   
-3. **Deployment** (Manual Approval)
-   - `terraform-apply.yml` displays Terraform plan
-   - Manual approval gate
-   - Deploy to AWS when ready
-   
-4. **Post-Deployment Monitoring** (Continuous)
-   - Qualys CSPM: Real-time AWS resource scanning
-   - IaC Posture: Terraform state file monitoring
-   - Compliance tracking and drift detection
+   To view DVWA from your workstation, open a second terminal and start an SSM port-forward to instance port `8080`:
 
-## GitHub Security Features
-- Code scanning is populated by `ci-security.yml` for tfsec, Checkov, Trivy, and Semgrep
-- DAST is run by ZAP in `ci-security.yml` and published as the `zap-report` workflow artifact when the target is reachable
-- Dependabot is configured in `.github/dependabot.yml` for:
-  - GitHub Actions dependencies
-  - Terraform providers and modules under `terraform/`
+   ```bash
+   aws ssm start-session \
+     --target "$(terraform -chdir=terraform output -raw lab_instance_id)" \
+     --document-name AWS-StartPortForwardingSession \
+     --parameters '{"portNumber":["8080"],"localPortNumber":["8080"]}'
+   ```
 
-## Cost Control
-- Uses EC2 stop/start schedules
-- Includes AWS budget alerts
-- Destroy when not using the lab
+   Browse to `http://localhost:8080`. No inbound web or SSH port is exposed in the security group.
+
+## Cost and lifecycle
+
+- `budget_limit_usd` defaults to `$15`; AWS Budgets sends alerts but does not stop or cap spending.
+- The default schedule runs about 130 EC2 hours in an average month. EC2 and public IPv4 costs accrue while the instance runs; its encrypted 20-GB EBS volume and CloudTrail storage remain billable when it is stopped.
+- GuardDuty usage, the customer-managed KMS key for encrypted security notifications, RHEL pricing, data transfer, and other account activity can affect the total. Check the AWS Pricing Calculator and your bill before relying on the budget.
+- For longer breaks, use the destroy workflow after reviewing its plan. Destroying the lab also deletes this lab's CloudTrail archive; the separate Terraform state backend is not part of this configuration.
+- Inspect the Terraform plan for existing `terraform.tfvars` overrides before applying; they can take precedence over the documented defaults.
+
+## Security integrations
+
+The repository and AWS account were connected to Aikido outside this Terraform configuration. Confirm their connection status and scan results in Aikido. The k3s agent, in-cluster image scanning, and Aikido CI gates are not configured here. CI currently validates configuration but performs no security scanning.
+
+AWS monitoring is separate from CSPM: CloudTrail provides management-event audit records, while GuardDuty detects supported threats and sends findings to email. The Kubernetes audit log stays on the instance; export/centralize it before using the lab for longer-lived audit requirements.
+
+The GitHub deployment workflows still use their existing credential setup. Move those workflows to a repository-scoped GitHub OIDC role before treating CI deployment identity as production-grade.
+
+## CI/CD
+
+- Pull requests and pushes to `main` run Terraform formatting/validation, Kubernetes manifest checks, and bootstrap shell syntax checks without AWS credentials.
+- Aikido repository scanning is managed through its existing GitHub integration; no Aikido scan-based CI or deployment gate is configured here.
+- Apply and destroy are manual workflows, share a concurrency lock, and display a Terraform plan before proceeding. If required reviewers are configured for the `devsec` environment, approval happens before the job generates its plan, not after plan review.
+
+## Terraform layout
+
+- `terraform/network.tf`, `security_groups.tf`: isolated VPC and no-inbound host security group
+- `terraform/ec2.tf`, `user_data_lab.sh.tpl`: RHEL 9 k3s host and bootstrap
+- `kubernetes/dvwa.yaml`: bounded, namespaced, non-public vulnerable workload
+- `terraform/iam.tf`: SSM instance role and scheduled start/stop permissions
+- `terraform/scheduler.tf`: weekday lab schedule
+- `terraform/cloudtrail.tf`: encrypted S3 audit archive and CloudTrail
+- `terraform/guardduty.tf`: GuardDuty and email notifications
+- `terraform/budget.tf`: monthly budget alerts
+- `terraform/backend.tf`: S3 remote state and DynamoDB locking

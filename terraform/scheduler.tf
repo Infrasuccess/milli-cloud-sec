@@ -23,14 +23,11 @@ resource "aws_cloudwatch_event_target" "start_target" {
   role_arn  = aws_iam_role.events_invoke_ssm_role.arn
 
   input = jsonencode({
-    DocumentName = "AWS-StartEC2Instance"
-    Parameters = {
-      InstanceId = [
-        aws_instance.target.id,
-        aws_instance.scanner.id
-      ]
-    }
+    InstanceId           = [aws_instance.lab.id]
+    AutomationAssumeRole = [aws_iam_role.ec2_automation.arn]
   })
+
+  depends_on = [aws_iam_role_policy.events_invoke_ssm_policy, aws_iam_role_policy.ec2_automation]
 }
 
 resource "aws_cloudwatch_event_target" "stop_target" {
@@ -40,12 +37,9 @@ resource "aws_cloudwatch_event_target" "stop_target" {
   role_arn  = aws_iam_role.events_invoke_ssm_role.arn
 
   input = jsonencode({
-    DocumentName = "AWS-StopEC2Instance"
-    Parameters = {
-      InstanceId = [
-        aws_instance.target.id,
-        aws_instance.scanner.id
-      ]
-    }
+    InstanceId           = [aws_instance.lab.id]
+    AutomationAssumeRole = [aws_iam_role.ec2_automation.arn]
   })
+
+  depends_on = [aws_iam_role_policy.events_invoke_ssm_policy, aws_iam_role_policy.ec2_automation]
 }

@@ -1,60 +1,45 @@
-resource "aws_instance" "target" {
+resource "aws_instance" "lab" {
   ami                         = data.aws_ami.rhel.id
   instance_type               = var.instance_type
   subnet_id                   = aws_subnet.public.id
-  vpc_security_group_ids      = [aws_security_group.target_sg.id]
+  vpc_security_group_ids      = [aws_security_group.lab_sg.id]
   iam_instance_profile        = aws_iam_instance_profile.ec2_ssm_profile.name
-  key_name                    = var.key_name
   associate_public_ip_address = true
 
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
+
   root_block_device {
-    volume_size = 12
-    volume_type = "gp3"
-    encrypted   = true
+    volume_size           = 20
+    volume_type           = "gp3"
+    encrypted             = true
+    delete_on_termination = true
   }
 
   volume_tags = {
-    Name = "${var.project_name}-${var.environment}-target-root"
-    Role = "dast-target"
+    Name = "${var.project_name}-${var.environment}-k3s-root"
+    Role = "kubernetes-lab"
   }
 
-  user_data = templatefile("${path.module}/user_data_target.sh.tpl", {
-    aws_region = var.aws_region
+  user_data_replace_on_change = true
+  user_data = templatefile("${path.module}/user_data_lab.sh.tpl", {
+    aws_region  = var.aws_region
+    k3s_version = var.k3s_version
+    dvwa_manifest = templatefile("${path.module}/../kubernetes/dvwa.yaml", {
+      dvwa_image = var.dvwa_image
+    })
   })
 
   tags = {
-    Name = "${var.project_name}-${var.environment}-target"
-    Role = "dast-target"
+    Name = "${var.project_name}-${var.environment}-k3s-lab"
+    Role = "kubernetes-lab"
   }
 }
 
-resource "aws_instance" "scanner" {
-  ami                         = data.aws_ami.rhel.id
-  instance_type               = var.instance_type
-  subnet_id                   = aws_subnet.public.id
-  vpc_security_group_ids      = [aws_security_group.scanner_sg.id]
-  iam_instance_profile        = aws_iam_instance_profile.ec2_ssm_profile.name
-  key_name                    = var.key_name
-  associate_public_ip_address = true
-
-  root_block_device {
-    volume_size = 12
-    volume_type = "gp3"
-    encrypted   = true
-  }
-
-  volume_tags = {
-    Name = "${var.project_name}-${var.environment}-scanner-root"
-    Role = "security-scanner"
-  }
-
-  user_data = templatefile("${path.module}/user_data_scanner.sh.tpl", {
-    aws_region = var.aws_region
-    target_ip  = aws_instance.target.public_ip
-  })
-
-  tags = {
-    Name = "${var.project_name}-${var.environment}-scanner"
-    Role = "security-scanner"
-  }
+moved {
+  from = aws_instance.scanner
+  to   = aws_instance.lab
 }
