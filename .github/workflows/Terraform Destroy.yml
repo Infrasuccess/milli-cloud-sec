@@ -1,4 +1,4 @@
-name: Terraform-Destroy-Lab
+name: Terraform-Destroy
 
 on:
   workflow_dispatch:
